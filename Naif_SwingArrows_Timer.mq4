@@ -80,8 +80,7 @@ int OnCalculate(const int rates_total,
    else
       limit = rates_total - LeftBars - 1;
 
-   // نبدأ الفحص من الشمعة المؤكدة (RightBars) لضمان عدم اختفاء السهم أبداً
-   for(int i = limit; i >= RightBars; i--)
+   for(int i = limit; i >= 0; i--)
      {
       if(i + LeftBars >= rates_total) continue;
 
@@ -96,13 +95,12 @@ int OnCalculate(const int rates_total,
         }
 
       // فحص الشموع المؤكدة على اليمين
-      for(int r = 1; r <= RightBars; r++)
+      for(int r = 1; r <= RightBars && r <= i; r++)
         {
          if(high[i - r] > high[i]) isSwingHigh = false;
          if(low[i - r]  < low[i])  isSwingLow  = false;
         }
 
-      // تثبيت السهم بشكل نهائي عند تحقق الشرط
       if(isSwingHigh)
          SellBuffer[i] = high[i] + (ArrowOffset * Point);
       else
