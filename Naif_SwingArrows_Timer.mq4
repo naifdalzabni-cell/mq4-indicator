@@ -10,6 +10,7 @@
 
 //--- إعدادات المؤشر القابلة للتعديل
 input int    LeftBars       = 12;          // عدد الشموع قبل القمة/القاع (لضبط دقة الإشارة مثل الصورة)
+input int    RightBars      = 3;           // عدد شموع التأكيد بعد القمة/القاع (لمنع الاختفاء نهائياً)
 input color  SellArrowColor = clrRed;      // لون سهم القمة (أحمر)
 input color  BuyArrowColor  = clrAqua;     // لون سهم القاع (أزرق سماوي)
 input int    ArrowSize      = 2;           // حجم السهم
@@ -70,12 +71,12 @@ int OnCalculate(const int rates_total,
                 const long &volume[],
                 const int &spread[])
   {
-   if(rates_total <= LeftBars + 1)
+   if(rates_total <= LeftBars + RightBars + 1)
       return(0);
 
    int limit = rates_total - prev_calculated;
    if(prev_calculated > 0)
-      limit += 1;
+      limit += RightBars + 1;
    else
       limit = rates_total - LeftBars - 1;
 
@@ -93,7 +94,13 @@ int OnCalculate(const int rates_total,
          if(low[i + l]  <= low[i])  isSwingLow  = false;
         }
 
-      // تثبيت السهم بشكل نهائي عند تحقق الشرط
+      // فحص الشموع المؤكدة على اليمين
+      for(int r = 1; r <= RightBars && r <= i; r++)
+        {
+         if(high[i - r] > high[i]) isSwingHigh = false;
+         if(low[i - r]  < low[i])  isSwingLow  = false;
+        }
+
       if(isSwingHigh)
          SellBuffer[i] = high[i] + (ArrowOffset * Point);
       else
