@@ -10,7 +10,7 @@
 
 //--- إعدادات المؤشر القابلة للتعديل
 input int    LeftBars       = 12;          // عدد الشموع قبل القمة/القاع (لضبط دقة الإشارة مثل الصورة)
-input int    RightBars      = 3;           // عدد شموع التأكيد بعد القمة/القاع (لمنع الاختفاء نهائياً)
+input int    RightBars      = 0;           // عدد شموع التأكيد بعد القمة/القاع (لمنع الاختفاء نهائياً)
 input color  SellArrowColor = clrRed;      // لون سهم القمة (أحمر)
 input color  BuyArrowColor  = clrAqua;     // لون سهم القاع (أزرق سماوي)
 input int    ArrowSize      = 2;           // حجم السهم
