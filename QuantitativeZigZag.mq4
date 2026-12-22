@@ -65,12 +65,12 @@ void OnDeinit(const int reason)
 
 void DeleteObjects()
   {
-   int total = ObjectsTotal(0);
+   int total = ObjectsTotal(0, 0, -1);
    for(int i = total - 1; i >= 0; i--)
      {
-      string name = ObjectName(0, i);
+      string name = ObjectName(i);
       if(StringFind(name, OBJ_PREFIX) == 0)
-         ObjectDelete(0, name);
+         ObjectDelete(name);
      }
   }
 
