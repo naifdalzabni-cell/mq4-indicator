@@ -1,15 +1,18 @@
 #property copyright "MQL4 fix — Ultimate Trading Tools"
 #property link      "https://ultimatetrading.tools"
-#property version   "2.11"
+#property version   "2.51"
 #property strict
 #property description "Candlestick reversal patterns with EMA-slope filter and invalidation lines."
-
 #property indicator_chart_window
-#property indicator_buffers 2
+#property indicator_buffers 4
 #property indicator_color1  clrLime
 #property indicator_color2  clrRed
+#property indicator_color3  clrLime
+#property indicator_color4  clrRed
 #property indicator_width1  2
 #property indicator_width2  2
+#property indicator_width3  1
+#property indicator_width4  1
 
 input int    HistoryBars       = 500;
 input bool   NonRepaintMode    = true;
@@ -33,17 +36,22 @@ input bool   AlertPush         = false;
 
 #define PFX "BHP2_"
 
-double   BullBuf[];
-double   BearBuf[];
+double BullBuf[];
+double BearBuf[];
+double SmallBullBuf[];
+double SmallBearBuf[];
 
 struct SignalRec
   {
-   datetime          anchor;
-   datetime          detect;
-   double            level;
-   int               dir;
-   string            id;
-   bool              active;
+   datetime anchor;
+   datetime detect;
+   datetime smallBar;
+   double   confirmPrice;
+   double   level;
+   int      dir;
+   string   id;
+   bool     active;
+   bool     pendingBig;
   };
 SignalRec g_sig[];
 
@@ -133,27 +141,26 @@ color PatColor(const PAT p)
 
 void PurgeObjects()
   {
-   for(int i = ObjectsTotal(0, -1, -1) - 1; i >= 0; i--)
+   for(int i = ObjectsTotal() - 1; i >= 0; i--)
      {
-      string nm = ObjectName(0, i, -1, -1);
+      string nm = ObjectName(i);
       if(StringFind(nm, PFX) == 0)
-         ObjectDelete(0, nm);
+         ObjectDelete(nm);
      }
   }
 
 void KillSignalObjects(const string id)
   {
-   ObjectDelete(0, PFX + "T" + id);
-   ObjectDelete(0, PFX + "A" + id);
-   ObjectDelete(0, PFX + "L" + id);
+   ObjectDelete(PFX + "T" + id);
+   ObjectDelete(PFX + "L" + id);
   }
 
 void DrawText(const string id, const datetime tm, const double pr,
               const string txt, const color clr)
   {
    string nm = PFX + "T" + id;
-   if(ObjectFind(0, nm) < 0)
-      ObjectCreate(0, nm, OBJ_TEXT, 0, tm, pr);
+   if(ObjectFind(nm) < 0)
+      ObjectCreate(nm, OBJ_TEXT, 0, tm, pr);
    ObjectSetInteger(0, nm, OBJPROP_TIME, 0, tm);
    ObjectSetDouble(0, nm, OBJPROP_PRICE, 0, pr);
    ObjectSetString(0, nm, OBJPROP_TEXT, txt);
@@ -164,27 +171,12 @@ void DrawText(const string id, const datetime tm, const double pr,
    ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
   }
 
-void DrawArrow(const string id, const datetime tm, const double pr,
-               const int code, const color clr)
-  {
-   string nm = PFX + "A" + id;
-   if(ObjectFind(0, nm) < 0)
-      ObjectCreate(0, nm, OBJ_ARROW, 0, tm, pr);
-   ObjectSetInteger(0, nm, OBJPROP_TIME, 0, tm);
-   ObjectSetDouble(0, nm, OBJPROP_PRICE, 0, pr);
-   ObjectSetInteger(0, nm, OBJPROP_ARROWCODE, code);
-   ObjectSetInteger(0, nm, OBJPROP_COLOR, clr);
-   ObjectSetInteger(0, nm, OBJPROP_WIDTH, 1);
-   ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
-   ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
-  }
-
 void DrawLine(const string id, const datetime t1, const double p1,
               const datetime t2, const color clr)
   {
    string nm = PFX + "L" + id;
-   if(ObjectFind(0, nm) < 0)
-      ObjectCreate(0, nm, OBJ_TREND, 0, t1, p1, t2, p1);
+   if(ObjectFind(nm) < 0)
+      ObjectCreate(nm, OBJ_TREND, 0, t1, p1, t2, p1);
    ObjectSetInteger(0, nm, OBJPROP_TIME, 0, t1);
    ObjectSetDouble(0, nm, OBJPROP_PRICE, 0, p1);
    ObjectSetInteger(0, nm, OBJPROP_TIME, 1, t2);
@@ -247,13 +239,25 @@ int OnInit()
    SetIndexStyle(0, DRAW_ARROW);
    SetIndexArrow(0, 241);
    SetIndexEmptyValue(0, 0.0);
-   SetIndexLabel(0, "Bull Pattern");
+   SetIndexLabel(0, "Bull Pattern (big)");
 
    SetIndexBuffer(1, BearBuf);
    SetIndexStyle(1, DRAW_ARROW);
    SetIndexArrow(1, 242);
    SetIndexEmptyValue(1, 0.0);
-   SetIndexLabel(1, "Bear Pattern");
+   SetIndexLabel(1, "Bear Pattern (big)");
+
+   SetIndexBuffer(2, SmallBullBuf);
+   SetIndexStyle(2, DRAW_ARROW);
+   SetIndexArrow(2, 241);
+   SetIndexEmptyValue(2, 0.0);
+   SetIndexLabel(2, "Bull Pattern (small)");
+
+   SetIndexBuffer(3, SmallBearBuf);
+   SetIndexStyle(3, DRAW_ARROW);
+   SetIndexArrow(3, 242);
+   SetIndexEmptyValue(3, 0.0);
+   SetIndexLabel(3, "Bear Pattern (small)");
 
    IndicatorShortName("Bheurekso Pattern 2");
    IndicatorDigits(Digits);
@@ -276,7 +280,8 @@ void OnDeinit(const int reason)
 void AddSignal(const PAT p, const int dir, const datetime anchor,
                const double level, const datetime nowTime,
                const double labOff, const double arrOff,
-               const double anchorPrice)
+               const double anchorPrice, const int shift,
+               const bool historical)
   {
    string id = IntegerToString((int)p) + "_" + IntegerToString((long)anchor);
 
@@ -286,12 +291,15 @@ void AddSignal(const PAT p, const int dir, const datetime anchor,
 
    int sz = ArraySize(g_sig);
    ArrayResize(g_sig, sz + 1);
-   g_sig[sz].anchor = anchor;
-   g_sig[sz].detect = nowTime;
-   g_sig[sz].level  = level;
-   g_sig[sz].dir    = dir;
-   g_sig[sz].id     = id;
-   g_sig[sz].active = true;
+   g_sig[sz].anchor       = anchor;
+   g_sig[sz].detect       = nowTime;
+   g_sig[sz].smallBar     = Time[shift];
+   g_sig[sz].confirmPrice = (dir > 0) ? Low[shift] : High[shift];
+   g_sig[sz].level        = level;
+   g_sig[sz].dir          = dir;
+   g_sig[sz].id           = id;
+   g_sig[sz].active       = true;
+   g_sig[sz].pendingBig   = true;
 
    color pc = PatColor(p);
 
@@ -300,27 +308,64 @@ void AddSignal(const PAT p, const int dir, const datetime anchor,
       double ty = (dir > 0) ? anchorPrice - labOff : anchorPrice + labOff;
       DrawText(id, anchor, ty, PatText(p), pc);
      }
-   if(ShowArrows)
-     {
-      double ay = (dir > 0) ? anchorPrice - arrOff : anchorPrice + arrOff;
-      DrawArrow(id, anchor, ay, (dir > 0) ? 241 : 242, pc);
-     }
    if(ShowLines)
       DrawLine(id, anchor, level, nowTime, (dir > 0) ? BullLineColor : BearLineColor);
+
+   if(ShowArrows)
+     {
+      if(dir > 0) SmallBullBuf[shift] = Low[shift] - arrOff;
+      else        SmallBearBuf[shift] = High[shift] + arrOff;
+     }
+
+   if(historical && shift >= 2)
+     {
+      int bShift = shift - 1;
+      if(ShowArrows)
+        {
+         if(dir > 0) BullBuf[bShift] = Low[bShift] - arrOff;
+         else        BearBuf[bShift] = High[bShift] + arrOff;
+        }
+      g_sig[sz].pendingBig = false;
+     }
   }
 
-void PurgeDetectedAt(const datetime dt)
+void PromoteBig()
   {
-   for(int i = ArraySize(g_sig) - 1; i >= 0; i--)
+   double atrv   = iATR(NULL, 0, ATRPeriod, 0);
+   double arrOff = ArrowOffset(atrv);
+
+   for(int i = 0; i < ArraySize(g_sig); i++)
      {
-      if(g_sig[i].detect != dt)
+      if(!g_sig[i].pendingBig)
          continue;
 
-      KillSignalObjects(g_sig[i].id);
-      int last = ArraySize(g_sig) - 1;
-      for(int j = i; j < last; j++)
-         g_sig[j] = g_sig[j + 1];
-      ArrayResize(g_sig, last);
+      int sShift = iBarShift(NULL, 0, g_sig[i].smallBar);
+      if(sShift < 1)
+         continue;
+      if(!g_sig[i].active)
+        {
+         g_sig[i].pendingBig = false;
+         continue;
+        }
+
+      int bShift = sShift - 1;
+      if(bShift == 0)
+        {
+         if(ShowArrows)
+           {
+            if(g_sig[i].dir > 0) BullBuf[0] = Low[0] - arrOff;
+            else                 BearBuf[0] = High[0] + arrOff;
+           }
+        }
+      else
+        {
+         if(ShowArrows)
+           {
+            if(g_sig[i].dir > 0) BullBuf[bShift] = Low[bShift] - arrOff;
+            else                 BearBuf[bShift] = High[bShift] + arrOff;
+           }
+         g_sig[i].pendingBig = false;
+        }
      }
   }
 
@@ -346,7 +391,7 @@ void DoAlert(const string side, const datetime bt)
    if(AlertPush)  SendNotification(msg);
   }
 
-void ScanBar(const int shift)
+void ScanBar(const int shift, const bool historical)
   {
    int s1 = shift + 1, s2 = shift + 2, s3 = shift + 3;
 
@@ -416,46 +461,40 @@ void ScanBar(const int shift)
 
    if(bullConfirm)
      {
-      if(BullHarami)  { AddSignal(PAT_BULL_HARAMI,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1]); fired = true; }
-      if(BullCross)   { AddSignal(PAT_BULL_CROSS,   +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1]); fired = true; }
-      if(BullEngulf)  { AddSignal(PAT_BULL_ENGULF,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1]); fired = true; }
-      if(BullPierce)  { AddSignal(PAT_BULL_PIERCE,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1]); fired = true; }
-      if(MorningStar) { AddSignal(PAT_MORNING_STAR, +1, Time[s2], Low[s2], nowT, labOff, arrOff, Low[s2]); fired = true; }
+      if(BullHarami)  { AddSignal(PAT_BULL_HARAMI,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1], shift, historical); fired = true; }
+      if(BullCross)   { AddSignal(PAT_BULL_CROSS,   +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1], shift, historical); fired = true; }
+      if(BullEngulf)  { AddSignal(PAT_BULL_ENGULF,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1], shift, historical); fired = true; }
+      if(BullPierce)  { AddSignal(PAT_BULL_PIERCE,  +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1], shift, historical); fired = true; }
+      if(MorningStar) { AddSignal(PAT_MORNING_STAR, +1, Time[s2], Low[s2], nowT, labOff, arrOff, Low[s2], shift, historical); fired = true; }
      }
    if(Hammer && down && bullConfirm)
      {
-      AddSignal(PAT_HAMMER, +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1]);
+      AddSignal(PAT_HAMMER, +1, Time[s1], Low[s1], nowT, labOff, arrOff, Low[s1], shift, historical);
       fired = true;
      }
 
    if(fired)
-     {
-      BullBuf[shift] = Low[shift] - arrOff;
       DoAlert("BUY", Time[shift]);
-     }
 
    fired = false;
 
    if(bearConfirm)
      {
-      if(BearHarami)  { AddSignal(PAT_BEAR_HARAMI,  -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]); fired = true; }
-      if(BearCross)   { AddSignal(PAT_BEAR_CROSS,   -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]); fired = true; }
-      if(BearEngulf)  { AddSignal(PAT_BEAR_ENGULF,  -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]); fired = true; }
-      if(DarkCloud)   { AddSignal(PAT_DARK_CLOUD,   -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]); fired = true; }
-      if(EveningStar) { AddSignal(PAT_EVENING_STAR, -1, Time[s2], High[s2], nowT, labOff, arrOff, High[s2]); fired = true; }
-      if(Shooter)     { AddSignal(PAT_SHOOTER,      -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]); fired = true; }
+      if(BearHarami)  { AddSignal(PAT_BEAR_HARAMI,  -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical); fired = true; }
+      if(BearCross)   { AddSignal(PAT_BEAR_CROSS,   -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical); fired = true; }
+      if(BearEngulf)  { AddSignal(PAT_BEAR_ENGULF,  -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical); fired = true; }
+      if(DarkCloud)   { AddSignal(PAT_DARK_CLOUD,   -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical); fired = true; }
+      if(EveningStar) { AddSignal(PAT_EVENING_STAR, -1, Time[s2], High[s2], nowT, labOff, arrOff, High[s2], shift, historical); fired = true; }
+      if(Shooter)     { AddSignal(PAT_SHOOTER,      -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical); fired = true; }
      }
    if(Hammer && up && bearConfirm)
      {
-      AddSignal(PAT_HANGING_MAN, -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1]);
+      AddSignal(PAT_HANGING_MAN, -1, Time[s1], High[s1], nowT, labOff, arrOff, High[s1], shift, historical);
       fired = true;
      }
 
    if(fired)
-     {
-      BearBuf[shift] = High[shift] + arrOff;
       DoAlert("SELL", Time[shift]);
-     }
   }
 
 void UpdateSignals()
@@ -484,23 +523,20 @@ void UpdateSignals()
             color dead = (g_sig[i].dir > 0) ? DeadBullColor : DeadBearColor;
 
             string ln = PFX + "L" + g_sig[i].id;
-            if(ObjectFind(0, ln) >= 0)
+            if(ObjectFind(ln) >= 0)
               {
                ObjectSetInteger(0, ln, OBJPROP_COLOR, dead);
                ObjectSetInteger(0, ln, OBJPROP_STYLE, STYLE_DASHDOT);
               }
             string tx = PFX + "T" + g_sig[i].id;
-            if(ObjectFind(0, tx) >= 0)
+            if(ObjectFind(tx) >= 0)
                ObjectSetInteger(0, tx, OBJPROP_COLOR, dead);
-            string ar = PFX + "A" + g_sig[i].id;
-            if(ObjectFind(0, ar) >= 0)
-               ObjectSetInteger(0, ar, OBJPROP_COLOR, dead);
            }
         }
       else if(ShowLines)
         {
          string ln2 = PFX + "L" + g_sig[i].id;
-         if(ObjectFind(0, ln2) >= 0)
+         if(ObjectFind(ln2) >= 0)
            {
             ObjectSetInteger(0, ln2, OBJPROP_TIME, 1, Time[0]);
             ObjectSetDouble(0, ln2, OBJPROP_PRICE, 1, g_sig[i].level);
@@ -514,7 +550,7 @@ void UpdateSignals()
       int k = 0;
       ArrayResize(tmp, total);
       for(int i = 0; i < total; i++)
-         if(g_sig[i].active)
+         if(g_sig[i].active || g_sig[i].pendingBig)
            {
             tmp[k] = g_sig[i];
             k++;
@@ -548,47 +584,30 @@ int OnCalculate(const int rates_total,
      {
       ArrayInitialize(BullBuf, 0.0);
       ArrayInitialize(BearBuf, 0.0);
+      ArrayInitialize(SmallBullBuf, 0.0);
+      ArrayInitialize(SmallBearBuf, 0.0);
       ArrayResize(g_sig, 0);
       PurgeObjects();
       g_lastBar = 0;
+
+      for(int shift = scan; shift >= 1; shift--)
+         ScanBar(shift, true);
+
+      PromoteBig();
+      g_lastBar = Time[0];
+      UpdateSignals();
+      return(rates_total);
      }
 
    bool newBar = (g_lastBar != Time[0]);
 
-   int from = -1, to = 0;
-   if(firstRun)
-     {
-      from = scan;
-      to   = NonRepaintMode ? 1 : 0;
-     }
-   else if(newBar)
-     {
-      from = 1;
-      to   = NonRepaintMode ? 1 : 0;
-     }
-   else if(!NonRepaintMode)
-     {
-      from = 0;
-      to   = 0;
-     }
-
-   if(!firstRun && from >= 0)
-     {
-      for(int s = from; s >= to; s--)
-        {
-         PurgeDetectedAt(Time[s]);
-         BullBuf[s] = 0.0;
-         BearBuf[s] = 0.0;
-        }
-     }
-
-   for(int shift = from; shift >= to && shift >= 0; shift--)
-      ScanBar(shift);
-
    if(newBar)
+     {
+      ScanBar(1, false);
       g_lastBar = Time[0];
+     }
 
+   PromoteBig();
    UpdateSignals();
-
    return(rates_total);
   }
