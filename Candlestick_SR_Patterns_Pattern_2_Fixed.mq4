@@ -1,6 +1,6 @@
 #property copyright "MQL4 fix — Ultimate Trading Tools"
 #property link      "https://ultimatetrading.tools"
-#property version   "2.11"
+#property version   "2.13"
 #property strict
 #property description "Candlestick reversal patterns with EMA-slope filter and invalidation lines."
 
@@ -12,7 +12,7 @@
 #property indicator_width2  2
 
 input int    HistoryBars       = 500;
-input bool   NonRepaintMode    = true;
+input bool   NonRepaintMode    = false;
 input bool   ShowLabels        = true;
 input bool   ShowArrows        = true;
 input bool   ShowLines         = true;
@@ -300,11 +300,6 @@ void AddSignal(const PAT p, const int dir, const datetime anchor,
       double ty = (dir > 0) ? anchorPrice - labOff : anchorPrice + labOff;
       DrawText(id, anchor, ty, PatText(p), pc);
      }
-   if(ShowArrows)
-     {
-      double ay = (dir > 0) ? anchorPrice - arrOff : anchorPrice + arrOff;
-      DrawArrow(id, anchor, ay, (dir > 0) ? 241 : 242, pc);
-     }
    if(ShowLines)
       DrawLine(id, anchor, level, nowTime, (dir > 0) ? BullLineColor : BearLineColor);
   }
@@ -458,6 +453,112 @@ void ScanBar(const int shift)
      }
   }
 
+void ScanPatternAnchor(const int a)
+  {
+   if(!ShowArrows)
+      return;
+
+   int s1 = a, s2 = a + 1, s3 = a + 2;
+
+   double e0 = iMA(NULL, 0, 5, 0, MODE_EMA, PRICE_CLOSE, a);
+   double e1 = iMA(NULL, 0, 5, 0, MODE_EMA, PRICE_CLOSE, a + 1);
+   double e2 = iMA(NULL, 0, 5, 0, MODE_EMA, PRICE_CLOSE, a + 2);
+   double e3 = iMA(NULL, 0, 5, 0, MODE_EMA, PRICE_CLOSE, a + 3);
+
+   bool up   = (e0 > e1 && e1 > e2 && e2 > e3);
+   bool down = (e0 < e1 && e1 < e2 && e2 < e3);
+
+   double atrv   = iATR(NULL, 0, ATRPeriod, a);
+   double arrOff = ArrowOffset(atrv);
+
+   bool BullHarami = (down && Open[s2] > Close[s2] && Open[s1] > Close[s2] &&
+                      Close[s1] < Open[s2] && Close[s1] > Open[s1]);
+
+   bool BullCross  = (Open[s2] > Close[s2] && Open[s1] > Close[s2] &&
+                      Open[s1] < Open[s2] && Close[s1] > Open[s2]);
+
+   bool BullEngulf = (Close[s2] < Open[s2] && Open[s1] < Close[s2] &&
+                      Close[s1] > Open[s2]);
+
+   bool BullPierce = false;
+   if(!BullEngulf)
+      BullPierce = (Close[s2] < Open[s2] && Close[s1] > Open[s1] &&
+                    Open[s1] < Close[s2] &&
+                    Close[s1] > Close[s2] + ((Open[s2] - Close[s2]) / 2.0));
+
+   bool MorningStar = (Close[s3] < Open[s3] && Open[s2] < Close[s3] &&
+                       Close[s2] < Close[s3] &&
+                       Open[s1] > Close[s2] && Open[s1] > Open[s2] &&
+                       Close[s1] >= Close[s3]);
+
+   bool BearHarami = (up && Open[s2] < Close[s2] && Open[s1] < Close[s2] &&
+                      Close[s1] > Open[s2] && Close[s1] < Open[s1]);
+
+   bool BearCross  = (Open[s2] < Close[s2] && Open[s1] < Close[s2] &&
+                      Open[s1] > Open[s2] && Close[s1] < Open[s2]);
+
+   bool BearEngulf = (Close[s2] > Open[s2] && Close[s1] < Open[s1] &&
+                      Open[s1] > Close[s2] && Close[s1] < Open[s2]);
+
+   bool DarkCloud = false;
+   if(!BearEngulf)
+      DarkCloud = (Close[s2] > Open[s2] && Open[s1] > Close[s2] &&
+                   Close[s1] < Close[s2] - ((Close[s2] - Open[s2]) / 2.0));
+
+   bool EveningStar = (Close[s3] > Open[s3] && Open[s2] > Close[s3] &&
+                       Close[s2] > Close[s3] &&
+                       Open[s1] < Close[s2] && Open[s1] < Open[s2] &&
+                       Close[s1] < Close[s3]);
+
+   bool Hammer = (Open[s1] - Low[s1] > MathMax(High[s1] - Close[s1], Close[s1] - Open[s1]) * 3.0) &&
+                 (Close[s1] - Low[s1] > MathMax(High[s1] - Close[s1], Close[s1] - Open[s1]) * 3.0);
+
+   bool Shooter = up &&
+                  (High[s1] - Open[s1] > MathMax(Close[s1] - Low[s1], Open[s1] - Close[s1]) * 3.0) &&
+                  (High[s1] - Close[s1] > MathMax(Close[s1] - Low[s1], Open[s1] - Close[s1]) * 3.0);
+
+   if(BullHarami)
+      DrawArrow(IntegerToString((int)PAT_BULL_HARAMI) + "_" + IntegerToString((long)Time[a]),
+                Time[a], Low[a] - arrOff, 241, PatColor(PAT_BULL_HARAMI));
+   if(BullCross)
+      DrawArrow(IntegerToString((int)PAT_BULL_CROSS) + "_" + IntegerToString((long)Time[a]),
+                Time[a], Low[a] - arrOff, 241, PatColor(PAT_BULL_CROSS));
+   if(BullEngulf)
+      DrawArrow(IntegerToString((int)PAT_BULL_ENGULF) + "_" + IntegerToString((long)Time[a]),
+                Time[a], Low[a] - arrOff, 241, PatColor(PAT_BULL_ENGULF));
+   if(BullPierce)
+      DrawArrow(IntegerToString((int)PAT_BULL_PIERCE) + "_" + IntegerToString((long)Time[a]),
+                Time[a], Low[a] - arrOff, 241, PatColor(PAT_BULL_PIERCE));
+   if(MorningStar)
+      DrawArrow(IntegerToString((int)PAT_MORNING_STAR) + "_" + IntegerToString((long)Time[a + 1]),
+                Time[a + 1], Low[a + 1] - arrOff, 241, PatColor(PAT_MORNING_STAR));
+   if(Hammer && down)
+      DrawArrow(IntegerToString((int)PAT_HAMMER) + "_" + IntegerToString((long)Time[a]),
+                Time[a], Low[a] - arrOff, 241, PatColor(PAT_HAMMER));
+
+   if(BearHarami)
+      DrawArrow(IntegerToString((int)PAT_BEAR_HARAMI) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_BEAR_HARAMI));
+   if(BearCross)
+      DrawArrow(IntegerToString((int)PAT_BEAR_CROSS) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_BEAR_CROSS));
+   if(BearEngulf)
+      DrawArrow(IntegerToString((int)PAT_BEAR_ENGULF) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_BEAR_ENGULF));
+   if(DarkCloud)
+      DrawArrow(IntegerToString((int)PAT_DARK_CLOUD) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_DARK_CLOUD));
+   if(EveningStar)
+      DrawArrow(IntegerToString((int)PAT_EVENING_STAR) + "_" + IntegerToString((long)Time[a + 1]),
+                Time[a + 1], High[a + 1] + arrOff, 242, PatColor(PAT_EVENING_STAR));
+   if(Shooter)
+      DrawArrow(IntegerToString((int)PAT_SHOOTER) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_SHOOTER));
+   if(Hammer && up)
+      DrawArrow(IntegerToString((int)PAT_HANGING_MAN) + "_" + IntegerToString((long)Time[a]),
+                Time[a], High[a] + arrOff, 242, PatColor(PAT_HANGING_MAN));
+  }
+
 void UpdateSignals()
   {
    double px = Close[0];
@@ -583,7 +684,10 @@ int OnCalculate(const int rates_total,
      }
 
    for(int shift = from; shift >= to && shift >= 0; shift--)
+     {
+      ScanPatternAnchor(shift);
       ScanBar(shift);
+     }
 
    if(newBar)
       g_lastBar = Time[0];
