@@ -99,7 +99,10 @@ void GetAsiaPools(const int i, const datetime &time[], const double &high[], con
    datetime tFrom = day0 + (datetime)(InpAsiaStart * 3600);
    datetime tTo   = day0 + (datetime)(InpAsiaEnd * 3600);
 
-   for(int k = i; k > i - 400 && k > 0; k--)
+   int maxLook = 400;
+   if(Period() <= 1 && maxLook < 600)
+      maxLook = 600;
+   for(int k = i; k > i - maxLook && k > 0; k--)
      {
       if(time[k] < tFrom)
          break;
@@ -145,7 +148,10 @@ void DrawPoolTick(const int i, const datetime &time[], double price, const strin
 double LastSwing(const int i, const double &high[], const double &low[], int dir)
   {
    int n = InpSwingLen;
-   for(int k = i - n - 1; k > i - 80 && k > n; k--)
+   int lookback = 80;
+   if(Period() <= 1 && lookback < 200)
+      lookback = 200;
+   for(int k = i - n - 1; k > i - lookback && k > n; k--)
      {
       bool ok = true;
       for(int j = 1; j <= n && ok; j++)
@@ -345,7 +351,10 @@ void ProcessBar(const int i, const datetime &time[], const double &open[],
          continue;
         }
 
-      if(i - S[d].sweepBar > InpMaxBarsToMSS)
+      int maxBars = InpMaxBarsToMSS;
+      if(Period() <= 1 && maxBars < 200)
+         maxBars = 200;
+      if(i - S[d].sweepBar > maxBars)
         {
          S[d].active = false;
          continue;
@@ -425,7 +434,14 @@ int OnCalculate(const int rates_total,
    ArraySetAsSeries(volume, false);
    ArraySetAsSeries(spread, false);
 
-   if(rates_total < 300)
+   int minBars = 300;
+   int minStart = 210;
+   if(Period() <= 1)
+     {
+      minBars = 60;
+      minStart = 60;
+     }
+   if(rates_total < minBars)
       return 0;
 
    int start = prev_calculated - 1;
@@ -436,10 +452,10 @@ int OnCalculate(const int rates_total,
       PurgeObjects();
       for(int d = 0; d < 2; d++)
          S[d].active = false;
-      start = (210 > rates_total - InpHistoryBars) ? 210 : rates_total - InpHistoryBars;
+      start = (minStart > rates_total - InpHistoryBars) ? minStart : rates_total - InpHistoryBars;
      }
-   if(start < 210)
-      start = 210;
+   if(start < minStart)
+      start = minStart;
 
    gLive = (prev_calculated > 0);
    for(int i = start; i <= rates_total - 2; i++)
