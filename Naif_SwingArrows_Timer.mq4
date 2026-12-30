@@ -3,7 +3,7 @@
 //|                        Non-Repaint Swing Arrows + Candle Timer   |
 //+------------------------------------------------------------------+
 #property copyright "Naif Custom Indicator"
-#property version   "1.00"
+#property version   "1.01"
 #property strict
 #property indicator_chart_window
 #property indicator_buffers 2
@@ -18,12 +18,18 @@ input int    ArrowOffset    = 15;          // مسافة السهم عن ذيل 
 input bool   ShowTimer      = true;        // إظهار عداد الوقت <--00:56
 input color  TimerColor     = clrTomato;   // لون عداد الوقت
 input int    TimerFontSize  = 10;          // حجم خط العداد
+input bool   EnableTelegram   = true;
+input string TelegramBotToken = "";
+input string TelegramChatId   = "";
 
 //--- مصفوفات الرسم
 double SellBuffer[];
 double BuyBuffer[];
 
 string TimerObjName = "Naif_Candle_Timer_Label";
+datetime LastSellAlertTime = 0;
+datetime LastBuyAlertTime  = 0;
+bool AlertsInitialized = false;
 
 //+------------------------------------------------------------------+
 //| تهيئة المؤشر                                                     |
@@ -57,6 +63,51 @@ void OnDeinit(const int reason)
    ObjectDelete(0, TimerObjName);
   }
 
+string UrlEncode(const string text)
+  {
+   string encoded = "";
+   for(int i = 0; i < StringLen(text); i++)
+     {
+      ushort ch = StringGetCharacter(text, i);
+      if((ch >= 48 && ch <= 57) ||
+         (ch >= 65 && ch <= 90) ||
+         (ch >= 97 && ch <= 122) ||
+         ch == 45 || ch == 46 || ch == 95 || ch == 126)
+        {
+         encoded += StringSubstr(text, i, 1);
+        }
+      else if(ch <= 127)
+        {
+         encoded += StringFormat("%%%02X", ch);
+        }
+      else
+        {
+         encoded += "?";
+        }
+     }
+   return(encoded);
+  }
+
+void SendSwingTelegramAlert(const bool isSell, const int barIndex)
+  {
+   if(!EnableTelegram || TelegramBotToken == "" || TelegramChatId == "")
+      return;
+
+   string direction = isSell ? "SELL" : "BUY";
+   string price = isSell ? DoubleToString(High[barIndex], Digits()) : DoubleToString(Low[barIndex], Digits());
+   string text = StringFormat("Naif Swing %s\nSymbol: %s\nTimeframe: %d\nTime: %s\nPrice: %s",
+                              direction, Symbol(), Period(),
+                              TimeToString(Time[barIndex], TIME_DATE | TIME_SECONDS), price);
+
+   string url = "https://api.telegram.org/bot" + TelegramBotToken + "/sendMessage";
+   string headers = "Content-Type: application/x-www-form-urlencoded";
+   string data = "chat_id=" + UrlEncode(TelegramChatId) + "&text=" + UrlEncode(text);
+   string response = "";
+   int result = WebRequest(url, headers, data, 3000, response);
+   if(result != 200)
+      Print("Telegram alert failed, error code: ", result);
+  }
+
 //+------------------------------------------------------------------+
 //| دالة الحساب الرئيسية (Non-Repaint 100%)                          |
 //+------------------------------------------------------------------+
@@ -73,6 +124,13 @@ int OnCalculate(const int rates_total,
   {
    if(rates_total <= LeftBars + RightBars + 1)
       return(0);
+
+   if(!AlertsInitialized)
+     {
+      LastSellAlertTime = Time[RightBars];
+      LastBuyAlertTime  = Time[RightBars];
+      AlertsInitialized = true;
+     }
 
    int limit = rates_total - prev_calculated;
    if(prev_calculated > 0)
@@ -104,12 +162,26 @@ int OnCalculate(const int rates_total,
 
       // تثبيت السهم بشكل نهائي عند تحقق الشرط
       if(isSwingHigh)
+        {
          SellBuffer[i] = high[i] + (ArrowOffset * Point);
+         if(i == RightBars && Time[i] != LastSellAlertTime)
+           {
+            LastSellAlertTime = Time[i];
+            SendSwingTelegramAlert(true, i);
+           }
+        }
       else
          SellBuffer[i] = 0.0;
 
       if(isSwingLow)
+        {
          BuyBuffer[i] = low[i] - (ArrowOffset * Point);
+         if(i == RightBars && Time[i] != LastBuyAlertTime)
+           {
+            LastBuyAlertTime = Time[i];
+            SendSwingTelegramAlert(false, i);
+           }
+        }
       else
          BuyBuffer[i] = 0.0;
      }
